@@ -182,6 +182,9 @@ bash deploy.sh --domain edu.x.cn    # 额外拉起 Caddy，自动申请 HTTPS
 bash deploy.sh update|logs|status|restart|backup|down
 ```
 
+> 演示账号默认保持 `demo / demo1234`，评委可直接登教师端看「可审计判分」；
+> 需要加固时设 `EDU_DEMO_PASSWORD` 或 `EDU_RANDOMIZE_DEMO=1`，见 [部署文档 4.5](docs/DEPLOYMENT.md#45-演示账号与公网部署)。
+
 适用 Ubuntu 22.04/24.04、Debian 12。也可以直接用 compose：
 
 ```bash
@@ -345,8 +348,10 @@ data/
 **Q：教师注册提示「用户名不能是纯数字」？**
 统一登录靠「纯数字 = 学号」区分身份，教师用户名需至少包含一个字母。
 
-**Q：忘记教师密码？**
-本地部署可直接改 `data/edu.sqlite3` 里的 `teachers` 表，或删库重建。没有找回流程。
+**Q：忘记教师密码 / 评委登不进教师端？**
+先查服务器上的 `deploy/credentials.txt`（slim 部署为 `.demo-credentials`），改过密码时结果会写在这里；
+文件丢了就用 `python scripts/reset_demo_password.py --password demo1234` 直接重置（要用与运行服务相同的用户和
+`EDU_DATA_DIR`）。默认是 `demo / demo1234`，详见 [部署文档 4.5](docs/DEPLOYMENT.md#45-演示账号与公网部署)。没有邮件找回流程。
 
 **Q：拍题识别返回 503？**
 没装 OCR 依赖。`pip install onnxruntime rapidocr` 后重启；低配机器用 `deploy-slim.sh` 部署时本就没有这两个包。

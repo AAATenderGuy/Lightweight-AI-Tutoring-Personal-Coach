@@ -22,6 +22,10 @@
 | 学生 | 学号 `2024001` / `2024002` / `2024003` | `demo1234` |
 
 > 学生登录时如果提示需要邀请码，用班级列表里的 6 位邀请码（如 `5XNTA4`）。
+>
+> 公网部署时教师密码可能被改过：默认保持 `demo1234`，若设了 `EDU_DEMO_PASSWORD` 或 `EDU_RANDOMIZE_DEMO=1`，
+> 实际密码在服务器的 `deploy/credentials.txt`（slim 为 `.demo-credentials`）。
+> 提交材料里的账号密码必须与之一致，详见 [部署文档 4.5](../../docs/DEPLOYMENT.md#45-演示账号与公网部署)。
 
 ## 怎么用
 

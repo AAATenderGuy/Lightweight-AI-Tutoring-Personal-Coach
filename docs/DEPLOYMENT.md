@@ -186,7 +186,64 @@ sudo certbot --nginx -d edu.example.com
 - `proxy_buffering off`、`proxy_read_timeout 3600s`（SSE 必须，否则实时事件会被攒住）；
 - 只暴露 80/443，8000 不对外开放。
 
-### 4.5 云服务器与域名成本（参考价，随活动波动）
+### 4.5 演示账号与公网部署
+
+教师演示账号 `demo`、学生演示学号 `2024001`，默认密码都是 `demo1234`。
+**公网部署默认不再自动改密**：评委可以直接登教师端查看 AI 初评、改分与审计轨迹，
+提交表格里就填 `demo / demo1234`。
+
+`deploy.sh` / `deploy-slim.sh` 部署结束时的行为由两个变量决定
+（可写进 `.env`，也可临时用环境变量传入）：
+
+| 设置 | 行为 | 适用场景 |
+| --- | --- | --- |
+| 不设置（默认） | 保留 `demo / demo1234`，不生成凭据文件 | 比赛提交、校内演示 |
+| `EDU_DEMO_PASSWORD=EduDemo2026` | 改成指定密码，写入 `deploy/credentials.txt`（slim 为 `$APP_DIR/.demo-credentials`） | 想要固定但不公开的密码 |
+| `EDU_RANDOMIZE_DEMO=1` | 改成 16 位随机密码，写入同上文件 | 长期公网运行、且不需要对外提供账号 |
+
+固定密码只允许字母、数字与 `. _ @ -`，长度 6–72 位。两种改密方式都会写凭据文件，
+部署日志也会打印路径——**提交表格里的教师密码必须与该文件一致**。
+
+#### 已经部署过、评委登不进去怎么办
+
+旧版部署脚本会无条件把 `demo` 密码改成随机值，所以老实例上 `demo1234` 是失效的。
+按下面顺序处理：
+
+1. **先找现成密码**（最快，零改动）：
+
+   ```bash
+   sudo cat /opt/edu/deploy/credentials.txt          # Docker 部署，凭据在仓库目录下
+   sudo cat /opt/edu/.demo-credentials               # slim 部署
+   sudo find / -path '*/deploy/credentials.txt' 2>/dev/null
+   ```
+
+   把里面的 `password=` 填进提交表格即可，服务不用动。
+
+2. **文件丢了就重置**（不需要知道旧密码）。必须用与运行中服务相同的用户和环境变量：
+
+   ```bash
+   # Docker
+   docker compose exec edu python scripts/reset_demo_password.py --password demo1234
+
+   # systemd / 裸机
+   sudo -u edu env EDU_DATA_DIR=/opt/edu/data \
+     /opt/edu/.venv/bin/python /opt/edu/scripts/reset_demo_password.py --password demo1234
+   ```
+
+   脚本会打印实际使用的数据目录与后端，执行前先核对；改完不用重启，登录每次都读库。
+
+3. **验证**：
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8000/api/teacher/login \
+     -H 'Content-Type: application/json' -d '{"username":"demo","password":"demo1234"}'
+   # 200 即成功
+   ```
+
+> 提醒：演示账号本来就是公开的，学生端也是同一套密码。真正存了真实学生数据的部署，
+> 务必设 `EDU_RANDOMIZE_DEMO=1` 并配 HTTPS，不要把默认密码留在公网。
+
+### 4.6 云服务器与域名成本（参考价，随活动波动）
 
 | 项 | 参考价 |
 | --- | --- |

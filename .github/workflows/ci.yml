@@ -109,17 +109,18 @@ jobs:
           grep -q '部署完成' /tmp/deploy.log
           curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:8123/api/health
 
-      - name: demo account was hardened
+      - name: demo account stays usable by default
         run: |
-          test -s deploy/credentials.txt
-          pass="$(sed -n 's/^password=//p' deploy/credentials.txt)"
-          test "${#pass}" -eq 16
+          # 默认部署不改 demo 密码：评委必须能直接登教师端看「可审计判分」。
+          # 随机化改为显式开关，避免以后有人把它改回默认行为。
+          grep -q 'EDU_DEMO_PASSWORD' deploy.sh
+          grep -q 'EDU_DEMO_PASSWORD' deploy-slim.sh
+          test ! -s deploy/credentials.txt
           login() {
             curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8123/api/teacher/login \
               -H 'Content-Type: application/json' -d "{\"username\":\"demo\",\"password\":\"$1\"}"
           }
-          test "$(login "$pass")" = "200"
-          test "$(login demo1234)" != "200"
+          test "$(login demo1234)" = "200"
 
       - name: status + backup
         run: |

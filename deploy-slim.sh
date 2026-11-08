@@ -264,19 +264,49 @@ public_ip() {
   printf '%s' "${ip:-<服务器公网IP>}"
 }
 
-harden_demo() {
-  local base token newpass code
+# 演示账号策略与 deploy.sh 一致：默认保留 demo/demo1234 供评委登录，
+# 只有显式设置 EDU_DEMO_PASSWORD 或 EDU_RANDOMIZE_DEMO=1 才改密。
+configure_demo() {
+  local base token newpass code fixed randomize
+  fixed="${EDU_DEMO_PASSWORD:-}"
+  randomize="${EDU_RANDOMIZE_DEMO:-}"
+
+  if [ -z "$fixed" ] && [ "$randomize" != "1" ]; then
+    info "演示账号保持默认：demo / demo1234（提交表格可直接填写）。"
+    info "正式公网部署建议设置 EDU_DEMO_PASSWORD 或 EDU_RANDOMIZE_DEMO=1。"
+    return 0
+  fi
+
+  if [ -n "$fixed" ]; then
+    case "$fixed" in
+      *[!A-Za-z0-9_.@-]*)
+        warn "EDU_DEMO_PASSWORD 只能含字母、数字与 . _ @ -，本次跳过改密。"
+        return 0 ;;
+    esac
+    if [ "${#fixed}" -lt 6 ] || [ "${#fixed}" -gt 72 ]; then
+      warn "EDU_DEMO_PASSWORD 需 6–72 位，本次跳过改密。"
+      return 0
+    fi
+    newpass="$fixed"
+  else
+    if command -v openssl >/dev/null 2>&1; then newpass="$(openssl rand -hex 8)"; else newpass="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-16)"; fi
+  fi
+
   base="http://127.0.0.1:${PORT}/api"
   code="$(curl -s -o /tmp/edu_login.json -w '%{http_code}' --max-time 8 \
     -X POST "${base}/teacher/login" -H 'Content-Type: application/json' \
     -d '{"username":"demo","password":"demo1234"}' 2>/dev/null || echo 000)"
-  [ "$code" = "200" ] || { info "demo 账号已不是默认密码，跳过。"; rm -f /tmp/edu_login.json; return 0; }
+  [ "$code" = "200" ] || {
+    warn "demo 当前已不是默认密码，跳过改密；如需重置请执行："
+    warn "  python scripts/reset_demo_password.py --password <新密码>"
+    rm -f /tmp/edu_login.json
+    return 0
+  }
 
   token="$(sed -n 's/.*"token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /tmp/edu_login.json | head -n 1)"
   rm -f /tmp/edu_login.json
   [ -n "$token" ] || { warn "没解析到 token，请登录界面手动改密码。"; return 0; }
 
-  if command -v openssl >/dev/null 2>&1; then newpass="$(openssl rand -hex 8)"; else newpass="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-16)"; fi
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
     -X PUT "${base}/teacher/password" -H 'Content-Type: application/json' \
     -H "Authorization: Bearer $token" \
@@ -284,9 +314,10 @@ harden_demo() {
   if [ "$code" = "200" ]; then
     printf 'teacher=demo\npassword=%s\nurl=http://%s:%s\n' "$newpass" "$(public_ip)" "$PORT" > "$APP_DIR/.demo-credentials"
     chmod 600 "$APP_DIR/.demo-credentials"
-    info "demo 密码已改成随机值：.demo-credentials"
+    info "demo 密码已更新：$APP_DIR/.demo-credentials（提交表格请同步填写）。"
+    [ -n "$fixed" ] && info "教师账号：demo / ${fixed}"
   else
-    warn "改密码失败（HTTP $code），请手工处理。"
+    warn "改密码失败（HTTP $code），请执行 python scripts/reset_demo_password.py 处理。"
   fi
 }
 
@@ -309,7 +340,11 @@ summary() {
       安全组/防火墙放行 TCP ${PORT}
 EOF
   warn "拍题识别与向量检索在这台机器上不可用（省内存），其余功能正常。"
-  [ -f "$APP_DIR/.demo-credentials" ] && info "demo 新密码见 .demo-credentials"
+  if [ -f "$APP_DIR/.demo-credentials" ]; then
+    info "demo 账号密码见 $APP_DIR/.demo-credentials（提交表格请同步填写）。"
+  else
+    info "教师演示账号：demo / demo1234；学生演示账号见 samples/demo-data/README.md。"
+  fi
   info "内存占用：$(free -m | awk '/Mem:/{printf "已用 %s MB / 共 %s MB", $3, $2}')"
 }
 
@@ -322,7 +357,7 @@ case "$CMD" in
     check_selinux
     install_service
     if wait_health; then
-      harden_demo || true
+      configure_demo || true
       summary
     else
       die "启动失败，先看：bash deploy-slim.sh logs"

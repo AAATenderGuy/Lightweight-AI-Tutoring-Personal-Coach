@@ -429,16 +429,46 @@ gen_password() {
   fi
 }
 
-# 默认账号 demo/demo1234 放在公网等于没有密码，部署完立刻换掉
-harden_demo() {
-  local base token newpass code old_umask
+# 演示账号策略：比赛 / 评审要能直接登教师端看「可审计判分」，
+# 所以默认不再随机化 demo 密码，把加固改成显式开关。
+#   默认                    保留 demo / demo1234，提交表格可直接填写
+#   EDU_DEMO_PASSWORD=xxx   部署时改成指定密码，写进 deploy/credentials.txt
+#   EDU_RANDOMIZE_DEMO=1    部署时改成 16 位随机密码（正式公网部署用）
+# 两个变量既可来自 shell 环境，也可写进 .env。
+configure_demo() {
+  local base token newpass code old_umask fixed randomize
+  fixed="${EDU_DEMO_PASSWORD:-$(env_get EDU_DEMO_PASSWORD)}"
+  randomize="${EDU_RANDOMIZE_DEMO:-$(env_get EDU_RANDOMIZE_DEMO)}"
+
+  if [ -z "$fixed" ] && [ "$randomize" != "1" ]; then
+    info "演示账号保持默认：demo / demo1234（提交表格可直接填写）。"
+    info "正式公网部署建议设置 EDU_DEMO_PASSWORD 或 EDU_RANDOMIZE_DEMO=1。"
+    return 0
+  fi
+
+  if [ -n "$fixed" ]; then
+    case "$fixed" in
+      *[!A-Za-z0-9_.@-]*)
+        warn "EDU_DEMO_PASSWORD 只能含字母、数字与 . _ @ -，本次跳过改密。"
+        return 0 ;;
+    esac
+    if [ "${#fixed}" -lt 6 ] || [ "${#fixed}" -gt 72 ]; then
+      warn "EDU_DEMO_PASSWORD 需 6–72 位，本次跳过改密。"
+      return 0
+    fi
+    newpass="$fixed"
+  else
+    newpass="$(gen_password)"
+  fi
+
   base="http://127.0.0.1:${PORT}/api"
   code="$(curl -s -o /tmp/edu_login.json -w '%{http_code}' --max-time 8 \
     -X POST "${base}/teacher/login" -H 'Content-Type: application/json' \
     -d '{"username":"demo","password":"demo1234"}' 2>/dev/null || echo 000)"
 
   if [ "$code" != "200" ]; then
-    info "演示账号已不是默认密码（或已删除），跳过加固。"
+    warn "demo 当前已不是默认密码，跳过改密；如需重置请执行："
+    warn "  python scripts/reset_demo_password.py --password <新密码>"
     rm -f /tmp/edu_login.json
     return 0
   fi
@@ -447,7 +477,6 @@ harden_demo() {
   rm -f /tmp/edu_login.json
   [ -n "$token" ] || { warn "没解析到 token，请登录界面手动改密码。"; return 0; }
 
-  newpass="$(gen_password)"
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
     -X PUT "${base}/teacher/password" \
     -H 'Content-Type: application/json' -H "Authorization: Bearer $token" \
@@ -460,9 +489,10 @@ harden_demo() {
     printf 'teacher=demo\npassword=%s\nurl=http://%s:%s\n生成时间=%s\n' \
       "$newpass" "$(public_ip)" "$PORT" "$(date '+%F %T')" > deploy/credentials.txt
     umask "$old_umask"
-    info "默认演示账号密码已改为随机值，见 deploy/credentials.txt"
+    info "demo 密码已更新，见 deploy/credentials.txt（提交表格请同步填写）。"
+    [ -n "$fixed" ] && info "教师账号：demo / ${fixed}"
   else
-    warn "改密码失败（HTTP $code），请登录后在「修改密码」里手工处理。"
+    warn "改密码失败（HTTP $code），请执行 python scripts/reset_demo_password.py 处理。"
   fi
 }
 
@@ -506,7 +536,11 @@ EOF
   else
     warn "当前是演示模式：不调模型，判分靠关键词，界面会标注「演示」。填 Key 后 bash deploy.sh restart。"
   fi
-  [ -f deploy/credentials.txt ] && info "demo 账号的新密码在 deploy/credentials.txt（保存后请删除该文件）" || true
+  if [ -f deploy/credentials.txt ]; then
+    info "demo 账号密码在 deploy/credentials.txt（提交表格请同步填写）。"
+  else
+    info "教师演示账号：demo / demo1234；学生演示账号见 samples/demo-data/README.md。"
+  fi
 
   if [ -z "$DOMAIN" ]; then
     warn "没有 HTTPS：API Key、学生密码、作业内容在公网上是明文传输，正式演示前建议上域名。"
@@ -601,7 +635,7 @@ main() {
         build_up
       fi
       if wait_health; then
-        harden_demo || true
+        configure_demo || true
         summary
       else
         die "启动失败，先看：bash deploy.sh logs"
